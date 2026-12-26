@@ -3,6 +3,9 @@ import { useEffect, useRef, useState } from 'react'
 import { closeCamera, getCameraErrorMessage, openCamera } from '../camera/camera'
 import { drawHands } from '../render/drawHands'
 import { createHandTracker } from '../tracking/handTracker'
+import { createGestureDetector } from '../gestures/detectGestures'
+import { createHandStabilizer } from '../tracking/stabilizeHands'
+
 
 type StageProps = {
   onError: (message: string) => void
@@ -27,6 +30,8 @@ export default function Stage({ onError }: StageProps) {
     const ctx = canvas?.getContext('2d')
     if (!video || !canvas || !ctx) return
 
+    const stabilizeHands = createHandStabilizer()
+    const detectGestures = createGestureDetector()
     let cancelled = false
     let stream: MediaStream | null = null
     let tracker: HandLandmarker | null = null
@@ -39,18 +44,20 @@ export default function Stage({ onError }: StageProps) {
       canvas.height = window.innerHeight
     }
 
-    const loop = () => {
+       const loop = () => {
       frameId = requestAnimationFrame(loop)
 
       // The screen refreshes more often than the camera: skip repeated frames.
       if (!tracker || !video.videoWidth || video.currentTime === lastVideoTime) return
       lastVideoTime = video.currentTime
 
-      const { landmarks } = tracker.detectForVideo(video, performance.now())
-      drawHands(ctx, landmarks, video)
+      const now = performance.now()
+      const hands = stabilizeHands(tracker.detectForVideo(video, now), now)
+      const gestures = detectGestures(hands, video.videoWidth / video.videoHeight)
+      drawHands(ctx, gestures, video)
 
       // React only re-renders when the message changes, not on every frame.
-      const nextStatus = landmarks.length > 0 ? 'tracking' : 'no-hands'
+      const nextStatus = hands.length > 0 ? 'tracking' : 'no-hands'
       if (nextStatus !== lastStatus) {
         lastStatus = nextStatus
         setStatus(nextStatus)
