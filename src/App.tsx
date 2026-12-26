@@ -1,5 +1,4 @@
 import { useCallback, useState } from 'react'
-import { getCameraErrorMessage } from './camera/camera'
 import Stage from './components/Stage'
 
 export default function App() {
@@ -11,8 +10,8 @@ export default function App() {
     setStarted(true)
   }
 
-  const handleError = useCallback((error: unknown) => {
-    setErrorMessage(getCameraErrorMessage(error))
+  const handleError = useCallback((message: string) => {
+    setErrorMessage(message)
     setStarted(false)
   }, [])
 
