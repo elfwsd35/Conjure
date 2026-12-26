@@ -1,8 +1,12 @@
 import type { NormalizedLandmark } from '@mediapipe/tasks-vision'
 import type { TrackedHand } from '../tracking/stabilizeHands'
 import { getHandPose, type HandPose } from './handPose'
+import { isPalmVisible } from './palmFacing'
 
-export type HandState = TrackedHand & { pose: HandPose }
+export type HandState = TrackedHand & {
+  pose: HandPose
+  palmVisible: boolean // false when the back of the hand faces the camera
+}
 
 export type Gestures = {
   hands: HandState[]
@@ -14,15 +18,20 @@ const MIDDLE_KNUCKLE = 9
 const LINK_DISTANCE = 3 // measured in palm lengths
 
 export function createGestureDetector() {
-  let poses = new Map<number, HandPose>()
+  let previousHands: HandState[] = []
   let linked = false
 
   return function detect(trackedHands: TrackedHand[], aspectRatio: number): Gestures {
-    const hands = trackedHands.map((hand) => ({
-      ...hand,
-      pose: getHandPose(hand.worldLandmarks, poses.get(hand.id) ?? 'none'),
-    }))
-    poses = new Map(hands.map((hand) => [hand.id, hand.pose]))
+    const hands = trackedHands.map((hand): HandState => {
+      const previous = previousHands.find((candidate) => candidate.id === hand.id)
+
+      return {
+        ...hand,
+        pose: getHandPose(hand.worldLandmarks, previous?.pose ?? 'none'),
+        palmVisible: isPalmVisible(hand, previous?.palmVisible ?? false),
+      }
+    })
+    previousHands = hands
 
     const bothOpen = hands.length === 2 && hands.every((hand) => hand.pose === 'open')
     linked = bothOpen && (linked || areClose(hands[0], hands[1], aspectRatio))

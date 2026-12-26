@@ -1,11 +1,10 @@
 import type { HandLandmarker } from '@mediapipe/tasks-vision'
 import { useEffect, useRef, useState } from 'react'
 import { closeCamera, getCameraErrorMessage, openCamera } from '../camera/camera'
-import { drawHands } from '../render/drawHands'
+import { createGestureDetector, type Gestures } from '../gestures/detectGestures'
+import { createStageRenderer } from '../render/createStageRenderer'
 import { createHandTracker } from '../tracking/handTracker'
-import { createGestureDetector } from '../gestures/detectGestures'
 import { createHandStabilizer } from '../tracking/stabilizeHands'
-
 
 type StageProps = {
   onError: (message: string) => void
@@ -27,34 +26,26 @@ export default function Stage({ onError }: StageProps) {
   useEffect(() => {
     const video = videoRef.current
     const canvas = canvasRef.current
-    const ctx = canvas?.getContext('2d')
-    if (!video || !canvas || !ctx) return
+    if (!video || !canvas) return
 
     const stabilizeHands = createHandStabilizer()
     const detectGestures = createGestureDetector()
+
     let cancelled = false
     let stream: MediaStream | null = null
     let tracker: HandLandmarker | null = null
+    let stage: ReturnType<typeof createStageRenderer> | null = null
+    let gestures: Gestures = { hands: [], linked: false }
     let frameId = 0
     let lastVideoTime = -1
     let lastStatus: Status = 'loading'
 
-    const resize = () => {
-      canvas.width = window.innerWidth
-      canvas.height = window.innerHeight
-    }
+    const resize = () => stage?.resize()
 
-       const loop = () => {
-      frameId = requestAnimationFrame(loop)
-
-      // The screen refreshes more often than the camera: skip repeated frames.
-      if (!tracker || !video.videoWidth || video.currentTime === lastVideoTime) return
-      lastVideoTime = video.currentTime
-
+    const updateGestures = (handTracker: HandLandmarker) => {
       const now = performance.now()
-      const hands = stabilizeHands(tracker.detectForVideo(video, now), now)
-      const gestures = detectGestures(hands, video.videoWidth / video.videoHeight)
-      drawHands(ctx, gestures, video)
+      const hands = stabilizeHands(handTracker.detectForVideo(video, now), now)
+      gestures = detectGestures(hands, video.videoWidth / video.videoHeight)
 
       // React only re-renders when the message changes, not on every frame.
       const nextStatus = hands.length > 0 ? 'tracking' : 'no-hands'
@@ -64,7 +55,19 @@ export default function Stage({ onError }: StageProps) {
       }
     }
 
-    async function start(videoElement: HTMLVideoElement) {
+    const loop = () => {
+      frameId = requestAnimationFrame(loop)
+      if (!video.videoWidth) return
+
+      // Hands update at camera speed, effects at screen speed.
+      if (tracker && video.currentTime !== lastVideoTime) {
+        lastVideoTime = video.currentTime
+        updateGestures(tracker)
+      }
+      stage?.render(gestures, performance.now())
+    }
+
+    async function start(videoElement: HTMLVideoElement, canvasElement: HTMLCanvasElement) {
       try {
         const opened = await openCamera()
 
@@ -82,30 +85,30 @@ export default function Stage({ onError }: StageProps) {
       }
 
       try {
-        const created = await createHandTracker()
+        stage = createStageRenderer(canvasElement, videoElement)
+        loop()
 
+        const created = await createHandTracker()
         if (cancelled) {
           created.close()
           return
         }
-
         tracker = created
-        loop()
       } catch (error) {
         console.error(error)
-        if (!cancelled) onError('Hand tracking could not load. Refresh the page and try again.')
+        if (!cancelled) onError('The effects could not load. Refresh the page and try again.')
       }
     }
 
-    resize()
     window.addEventListener('resize', resize)
-    start(video)
+    start(video, canvas)
 
     return () => {
       cancelled = true
       cancelAnimationFrame(frameId)
       window.removeEventListener('resize', resize)
       tracker?.close()
+      stage?.dispose()
       if (stream) closeCamera(stream)
     }
   }, [onError])
