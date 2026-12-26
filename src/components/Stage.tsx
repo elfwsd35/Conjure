@@ -1,9 +1,9 @@
-import type { HandLandmarker } from '@mediapipe/tasks-vision'
+import type { HandLandmarkerResult } from '@mediapipe/tasks-vision'
 import { useEffect, useRef, useState } from 'react'
 import { closeCamera, getCameraErrorMessage, openCamera } from '../camera/camera'
 import { createGestureDetector, type Gestures } from '../gestures/detectGestures'
 import { createStageRenderer } from '../render/createStageRenderer'
-import { createHandTracker } from '../tracking/handTracker'
+import { createHandTracker, type HandTracker } from '../tracking/handTracker'
 import { createHandStabilizer } from '../tracking/stabilizeHands'
 
 type StageProps = {
@@ -33,7 +33,7 @@ export default function Stage({ onError }: StageProps) {
 
     let cancelled = false
     let stream: MediaStream | null = null
-    let tracker: HandLandmarker | null = null
+    let tracker: HandTracker | null = null
     let stage: ReturnType<typeof createStageRenderer> | null = null
     let gestures: Gestures = { hands: [], linked: false }
     let frameId = 0
@@ -42,9 +42,9 @@ export default function Stage({ onError }: StageProps) {
 
     const resize = () => stage?.resize()
 
-    const updateGestures = (handTracker: HandLandmarker) => {
-      const now = performance.now()
-      const hands = stabilizeHands(handTracker.detectForVideo(video, now), now)
+    const updateGestures = (result: HandLandmarkerResult, time: number) => {
+      if (cancelled) return
+      const hands = stabilizeHands(result, time)
       gestures = detectGestures(hands, video.videoWidth / video.videoHeight)
 
       // React only re-renders when the message changes, not on every frame.
@@ -62,7 +62,7 @@ export default function Stage({ onError }: StageProps) {
       // Hands update at camera speed, effects at screen speed.
       if (tracker && video.currentTime !== lastVideoTime) {
         lastVideoTime = video.currentTime
-        updateGestures(tracker)
+        tracker.detect(video)
       }
       stage?.render(gestures, performance.now())
     }
@@ -88,12 +88,14 @@ export default function Stage({ onError }: StageProps) {
         stage = createStageRenderer(canvasElement, videoElement)
         loop()
 
-        const created = await createHandTracker()
+        const created = await createHandTracker(updateGestures)
         if (cancelled) {
           created.close()
           return
         }
         tracker = created
+        setStatus('no-hands')
+        lastStatus = 'no-hands'
       } catch (error) {
         console.error(error)
         if (!cancelled) onError('The effects could not load. Refresh the page and try again.')
