@@ -1,6 +1,7 @@
 import * as THREE from 'three'
+import { createCrackedGlass } from '../effects/createCrackedGlass'
 import { createFire } from '../effects/createFire'
-import type { Gestures } from '../gestures/detectGestures'
+import type { Gestures, HandState } from '../gestures/detectGestures'
 import { getPalm } from '../tracking/palm'
 import { compositeFragmentShader, compositeVertexShader } from './compositeShader'
 
@@ -48,6 +49,13 @@ export function createStageRenderer(canvas: HTMLCanvasElement, video: HTMLVideoE
   compositeScene.add(composite)
   const { uniforms } = composite.material
 
+  // Pass 3, only while the glass is broken: the finished picture seen through cracks.
+  const pictureTarget = new THREE.WebGLRenderTarget(1, 1, {
+    type: THREE.HalfFloatType,
+    depthBuffer: false,
+  })
+  const glass = createCrackedGlass(compositeVertexShader, pictureTarget.texture)
+
   const screen = { width: 1, height: 1 }
   let lastTime = 0
 
@@ -61,6 +69,8 @@ export function createStageRenderer(canvas: HTMLCanvasElement, video: HTMLVideoE
       Math.ceil(screen.width * pixelRatio * EFFECTS_RESOLUTION),
       Math.ceil(screen.height * pixelRatio * EFFECTS_RESOLUTION),
     )
+    pictureTarget.setSize(screen.width * pixelRatio, screen.height * pixelRatio)
+    glass.resize(screen, pixelRatio)
     effectsCamera.right = screen.width
     effectsCamera.top = screen.height
     effectsCamera.updateProjectionMatrix()
@@ -80,23 +90,28 @@ export function createStageRenderer(canvas: HTMLCanvasElement, video: HTMLVideoE
     )
     uniforms.uTime.value = time
 
-    const burningPalms = gestures.hands
-      .filter((hand) => hand.pose === 'open' && hand.palmVisible)
-      .map((hand) => {
-        const palm = getPalm(hand.landmarks, frame, screen)
-        return { id: hand.id, x: palm.x, y: screen.height - palm.y, size: palm.size }
-      })
-    fire.update(burningPalms, time, delta)
+    const locate = (hand: HandState) => {
+      const palm = getPalm(hand.landmarks, frame, screen)
+      return { id: hand.id, x: palm.x, y: screen.height - palm.y, size: palm.size }
+    }
+    const openPalms = gestures.hands.filter((hand) => hand.pose === 'open' && hand.palmVisible)
+    const fists = gestures.hands.filter((hand) => hand.pose === 'fist')
+    fire.update(openPalms.map(locate), time, delta)
+    glass.update(fists.map(locate), time, delta)
 
     renderer.setRenderTarget(effectsTarget)
     renderer.render(effectsScene, effectsCamera)
-    renderer.setRenderTarget(null)
+    renderer.setRenderTarget(glass.isBroken() ? pictureTarget : null)
     renderer.render(compositeScene, effectsCamera)
+
+    if (glass.isBroken()) glass.render(renderer)
   }
 
   function dispose() {
     fire.dispose()
+    glass.dispose()
     effectsTarget.dispose()
+    pictureTarget.dispose()
     videoTexture.dispose()
     composite.geometry.dispose()
     composite.material.dispose()
@@ -104,5 +119,13 @@ export function createStageRenderer(canvas: HTMLCanvasElement, video: HTMLVideoE
   }
 
   resize()
+
+  // Draw everything once now, so the first flame or crack does not cause a hiccup.
+  renderer.setRenderTarget(effectsTarget)
+  renderer.render(effectsScene, effectsCamera)
+  renderer.setRenderTarget(pictureTarget)
+  renderer.render(compositeScene, effectsCamera)
+  glass.render(renderer)
+
   return { resize, render, dispose }
 }

@@ -34,7 +34,6 @@ export function createFire() {
       transparent: true,
     })
     const mesh = new THREE.Mesh(geometry, material)
-    mesh.visible = false
     group.add(mesh)
 
     return { mesh, uniforms: material.uniforms, timeOffset: index * 40, handId: -1, size: 0 }
